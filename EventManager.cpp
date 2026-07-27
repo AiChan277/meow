@@ -6,6 +6,7 @@ EventManager::EventManager(MessageQueue& queue)
     : m_queue(queue),
       m_clockProvider(queue),
       m_usbWatcher(queue),
+      m_aiProvider(nullptr),
       m_eventTimer(0.0f),
       m_nextEventDelay(0.0f),
       m_clockTimer(0.0f) {
@@ -83,7 +84,22 @@ void EventManager::Update(float dt) {
     if (m_eventTimer >= m_nextEventDelay) {
         m_eventTimer = 0.0f;
         m_nextEventDelay = GetRandomDelay();
-        TriggerRandomEvent();
+
+        // Cek apakah AI tersedia + probability terpenuhi
+        bool useAI = m_aiProvider && m_aiProvider->IsReady() && !m_aiProvider->IsPending();
+
+        if (useAI) {
+            static std::random_device rd;
+            static std::mt19937 gen(rd());
+            std::uniform_real_distribution<float> dis(0.0f, 1.0f);
+            useAI = (dis(gen) < Config::AIProbability);
+        }
+
+        if (useAI) {
+            m_aiProvider->RequestAsync();  // Non-blocking — hasil datang via MessageQueue
+        } else {
+            TriggerRandomEvent();  // Hardcoded fallback
+        }
     }
 
     m_clockTimer += dt;
