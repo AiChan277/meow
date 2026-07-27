@@ -1,0 +1,4 @@
+Renderer.cpp:5: warning: ignoring '#pragma comment ' [-Wunknown-pragmas]
+    5 | #pragma comment(lib, "d2d1.lib")
+Renderer.cpp:6: warning: ignoring '#pragma comment ' [-Wunknown-pragmas]
+    6 | #pragma comment(lib, "dwrite.lib")
