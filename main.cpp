@@ -1,3 +1,7 @@
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+
 #include "DesktopHost.hpp"
 #include "Renderer.hpp"
 #include "Terminal.hpp"
@@ -7,6 +11,9 @@
 #include "CRTPostEffect.hpp"
 #include "OLEDSaver.hpp"
 #include "Config.hpp"
+#include "AIProvider.hpp"
+#include "InputOverlay.hpp"
+#include "VoiceInput.hpp"
 #include <windows.h>
 #include <shellapi.h>
 #include <chrono>
@@ -40,6 +47,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     (void)lpCmdLine;
     (void)nCmdShow;
 
+    // DIAGNOSTIK: pastikan WinMain tercapai
+    MessageBoxW(nullptr, L"WinMain reached! App starting...", L"Meow Debug", MB_OK | MB_TOPMOST);
+
+    // Juga tulis log ke file + OutputDebugString
+    OutputDebugStringW(L"Meow: WinMain started\n");
     Log("=== Application Starting ===");
 
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
@@ -81,6 +93,72 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     TypingAnimator animator(messageQueue, terminal);
     EventManager eventManager(messageQueue);
     OLEDSaver oledSaver;
+
+    AIProvider aiProvider(messageQueue);
+    if (!aiProvider.Initialize()) {
+        Log("WARNING: AIProvider::Initialize failed! Falling back to hardcoded messages.");
+    } else {
+        Log("AIProvider initialized. Backend: " +
+            (aiProvider.IsReady() ? std::string("ready") : std::string("not available")));
+    }
+    eventManager.SetAIProvider(&aiProvider);
+
+    // === Input Overlay (keyboard chat) ===
+    InputOverlay inputOverlay;
+    VoiceInput voiceInput;
+
+    auto onUserMessage = [&](const std::wstring& msg) {
+        // Visual feedback di terminal: tampilkan pesan user
+        messageQueue.Push(L"> " + msg);
+        aiProvider.RequestWithUserMessage(msg);
+        Log("User message sent to AI");
+    };
+
+    auto onVoiceToggle = [&](bool start) {
+        if (start) {
+            voiceInput.StartListening();
+            inputOverlay.SetListeningStatus(true);
+            // Tampilkan overlay sebentar untuk menampilkan status listening
+            inputOverlay.Show();
+            inputOverlay.SetText(L"");
+        } else {
+            voiceInput.StopListening();
+            inputOverlay.SetListeningStatus(false);
+            inputOverlay.Hide();
+        }
+    };
+
+    auto onVoiceRecognized = [&](const std::wstring& text) {
+        if (!text.empty()) {
+            // Tampilkan teks yang dikenali + langsung kirim
+            inputOverlay.SetText(text);
+            aiProvider.RequestWithUserMessage(text);
+            inputOverlay.SetListeningStatus(false);
+            inputOverlay.Hide();
+            Log("Voice recognized and sent to AI");
+        }
+    };
+
+    if (!inputOverlay.Initialize(hInstance, onUserMessage, onVoiceToggle)) {
+        Log("WARNING: InputOverlay::Initialize failed! Hotkeys may not work.");
+    } else {
+        Log("InputOverlay initialized.");
+    }
+
+    if (!voiceInput.Initialize(onVoiceRecognized)) {
+        Log("WARNING: VoiceInput::Initialize failed! Voice recognition unavailable.");
+    } else {
+        Log("VoiceInput initialized.");
+    }
+
+    // Status AI — tunjukkan endpoint yang dipakai
+    std::wstring aiStatus = L"AI: READY\n\n";
+    aiStatus += L"Pastikan env var sudah di-set:\n";
+    aiStatus += L"MEOW_AI_ENDPOINT = " + std::wstring(Config::AIApiEndpoint) + L"\n";
+    aiStatus += L"MEOW_AI_MODEL = " + std::wstring(Config::AIModelName) + L"\n\n";
+    aiStatus += L"Untuk Ollama: set endpoint ke http://localhost:11434/v1/chat/completions\n";
+    aiStatus += L"Hotkeys:\nCtrl+Shift+Space = keyboard\nCtrl+Shift+V = voice";
+    MessageBoxW(nullptr, aiStatus.c_str(), L"Meow AI Status", MB_OK | MB_TOPMOST);
 
     eventManager.Initialize();
     eventManager.TriggerBootSequence();
